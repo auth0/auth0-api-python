@@ -12,10 +12,10 @@ packages = [
 
 [tool.poetry.dependencies]
 python = ">=3.10"
-authlib = "^1.0"      # For JWT/OIDC features
+authlib = "^1.9.1"  # For JWT/OIDC features
 requests = "^2.31.0"  # If you use requests for HTTP calls (e.g., discovery)
 httpx = "^0.28.1"
-cryptography = ">=43.0.1"
+cryptography = ">=45.0.1"
 jwcrypto = "^1.5.7"
 ada-url = "^1.30.0"
 
