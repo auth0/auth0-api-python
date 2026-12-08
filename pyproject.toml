@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "auth0-api-python"
 version = "1.0.0b11"
-description = "SDK for verifying access tokens and securing APIs with Auth0, using Authlib."
+description = "SDK for verifying access tokens and securing APIs with Auth0, using jwcrypto."
 authors = ["Auth0 <support@auth0.com>"]
 license = "MIT"
 readme = "README.md"
@@ -12,7 +12,6 @@ packages = [
 
 [tool.poetry.dependencies]
 python = ">=3.10"
-authlib = "^1.9.1"  # For JWT/OIDC features
 requests = "^2.31.0"  # If you use requests for HTTP calls (e.g., discovery)
 httpx = "^0.28.1"
 cryptography = ">=45.0.1"

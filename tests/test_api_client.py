@@ -741,6 +741,82 @@ async def test_verify_access_token_bad_signature_stays_invalid_token(httpx_mock:
     assert err.value.get_error_code() == "invalid_token"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "matching_key",
+    [
+        {"kty": "FOO", "kid": "TEST_KEY"},
+        {"kty": "AKP", "alg": "ML-DSA-65", "pub": "AAAA", "kid": "TEST_KEY"},
+        {"kty": "RSA", "n": PUBLIC_RSA_JWK["n"], "kid": "TEST_KEY"},
+        {"kty": "oct", "k": "AAAA", "kid": "TEST_KEY"},
+    ],
+)
+async def test_verify_access_token_unusable_jwks_key_is_invalid_token(httpx_mock: HTTPXMock, matching_key):
+    """A key the SDK cannot verify an RS256 token with is a typed 401, not a raw error from the JOSE library."""
+    httpx_mock.add_response(
+        method="GET",
+        url=DISCOVERY_URL,
+        json={"issuer": "https://auth0.local/", "jwks_uri": JWKS_URL},
+    )
+    httpx_mock.add_response(method="GET", url=JWKS_URL, json={"keys": [matching_key]})
+
+    access_token = await generate_token(domain="auth0.local", user_id="user_123", audience="my-audience")
+    api_client = ApiClient(ApiClientOptions(domain="auth0.local", audience="my-audience"))
+
+    with pytest.raises(VerifyAccessTokenError) as err:
+        await api_client.verify_access_token(access_token)
+
+    assert err.value.get_status_code() == 401
+    assert err.value.get_error_code() == "invalid_token"
+
+
+@pytest.mark.asyncio
+async def test_verify_access_token_ignores_jwks_keys_of_other_types(httpx_mock: HTTPXMock):
+    """Keys the SDK cannot use (here ML-DSA and EC) do not affect an RS256 token signed by another key."""
+    httpx_mock.add_response(
+        method="GET",
+        url=DISCOVERY_URL,
+        json={"issuer": "https://auth0.local/", "jwks_uri": JWKS_URL},
+    )
+    httpx_mock.add_response(
+        method="GET",
+        url=JWKS_URL,
+        json={
+            "keys": [
+                {"kty": "AKP", "alg": "ML-DSA-65", "pub": "AAAA", "kid": "PQ_KEY"},
+                {**{k: PRIVATE_EC_JWK[k] for k in ["kty", "crv", "x", "y"]}, "kid": "EC_KEY"},
+                PUBLIC_RSA_JWK,
+            ]
+        },
+    )
+
+    access_token = await generate_token(domain="auth0.local", user_id="user_123", audience="my-audience")
+    api_client = ApiClient(ApiClientOptions(domain="auth0.local", audience="my-audience"))
+
+    claims = await api_client.verify_access_token(access_token)
+
+    assert claims["sub"] == "user_123"
+
+
+@pytest.mark.asyncio
+async def test_verify_access_token_returns_plain_claims_dict(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(
+        method="GET",
+        url=DISCOVERY_URL,
+        json={"issuer": "https://auth0.local/", "jwks_uri": JWKS_URL},
+    )
+    httpx_mock.add_response(method="GET", url=JWKS_URL, json={"keys": [PUBLIC_RSA_JWK]})
+
+    access_token = await generate_token(domain="auth0.local", user_id="user_123", audience="my-audience")
+    api_client = ApiClient(ApiClientOptions(domain="auth0.local", audience="my-audience"))
+
+    claims = await api_client.verify_access_token(access_token)
+
+    assert type(claims) is dict
+    assert claims["iss"] == "https://auth0.local/"
+    assert claims["aud"] == "my-audience"
+
+
 # ===== Organization Policy: verify_access_token Enforcement =====
 
 @pytest.mark.asyncio
@@ -1426,6 +1502,29 @@ async def test_verify_dpop_proof_fail_invalid_jwk_format():
         )
 
     assert "missing or invalid jwk" in str(err.value).lower()
+
+@pytest.mark.asyncio
+async def test_verify_dpop_proof_jwk_generate_member_does_not_generate_a_key():
+    """A 'generate' member in the proof's jwk header is plain data, not a request to generate a key."""
+    access_token = "test_token"
+    public_jwk = {k: v for k, v in PRIVATE_EC_JWK.items() if k != "d"}
+    dpop_proof = await generate_dpop_proof(
+        access_token=access_token,
+        http_method="GET",
+        http_url="https://api.example.com/resource",
+        header_overrides={"jwk": {**public_jwk, "generate": "RSA", "size": 16384}},
+    )
+    api_client = ApiClient(ApiClientOptions(domain="auth0.local", audience="my-audience"))
+
+    claims = await api_client.verify_dpop_proof(
+        access_token=access_token,
+        proof=dpop_proof,
+        http_method="GET",
+        http_url="https://api.example.com/resource",
+    )
+
+    assert claims["htm"] == "GET"
+
 
 @pytest.mark.asyncio
 async def test_verify_dpop_proof_fail_private_key_in_jwk():

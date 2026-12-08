@@ -1,9 +1,11 @@
+import json
 import time
 import uuid
 from typing import Any
 
-from authlib.jose import JsonWebKey, jwt
+from jwcrypto import jws
 
+from ._internal.jws import import_jwk
 from .utils import calculate_jwk_thumbprint, normalize_url_for_htu, sha256_base64url
 
 # A private RSA JWK for test usage.
@@ -22,6 +24,15 @@ PRIVATE_JWK = {
     "dq": "KmjaV4YcsVAUp4z-IXVa5htHWmLuByaFjpXJOjABEUN0467wZdgjn9vPRp-8Ia8AyGgMkJES_uUL_PDDrMJM9gb4c6P4-NeUkVtreLGMjFjA-_IQmIMrUZ7XywHsWXx0c2oLlrJqoKo3W-hZhR0bPFTYgDUT_mRWjk7wV6wl46E",
     "qi": "iYltkV_4PmQDfZfGFpzn2UtYEKyhy-9t3Vy8Mw2VHLAADKGwJvVK5ficQAr2atIF1-agXY2bd6KV-w52zR8rmZfTr0gobzYIyqHczOm13t7uXJv2WygY7QEC2OGjdxa2Fr9RnvS99ozMa5nomZBqTqT7z5QV33czjPRCjvg6FcE",
 }
+
+
+def _sign_jwt(header: dict[str, Any], claims: dict[str, Any], private_jwk: dict[str, Any]) -> str:
+    """Signs claims as a compact JWS, with the header exactly as given (even when it is invalid)."""
+    header_json = json.dumps(header, separators=(",", ":"))
+    claims_json = json.dumps(claims, separators=(",", ":"))
+    core = jws.JWSCore(header["alg"], import_jwk(private_jwk), header_json, claims_json.encode("utf-8"))
+    signed = core.sign()
+    return f"{signed['protected']}.{signed['payload'].decode('ascii')}.{signed['signature']}"
 
 
 async def generate_token(
@@ -80,12 +91,8 @@ async def generate_token(
         token_claims["aud"] = audience
 
 
-    key = JsonWebKey.import_key(PRIVATE_JWK)
-
-    header = {"alg": "RS256", "kid": PRIVATE_JWK["kid"]}
-    token = jwt.encode(header, token_claims, key)
-    # Ensure we return a string, not bytes
-    return token.decode('utf-8') if isinstance(token, bytes) else token
+    header = {"alg": "RS256", "kid": PRIVATE_JWK["kid"], "typ": "JWT"}
+    return _sign_jwt(header, token_claims, PRIVATE_JWK)
 
 
 # A private EC P-256 private key for DPoP proof generation (test only)
@@ -166,10 +173,7 @@ async def generate_dpop_proof(
     if header_overrides:
         header.update(header_overrides)
 
-    key = JsonWebKey.import_key(PRIVATE_EC_JWK)
-    token = jwt.encode(header, proof_claims, key)
-    # Ensure we return a string, not bytes
-    return token.decode('utf-8') if isinstance(token, bytes) else token
+    return _sign_jwt(header, proof_claims, PRIVATE_EC_JWK)
 
 
 async def generate_token_with_cnf(

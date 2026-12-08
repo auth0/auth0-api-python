@@ -6,10 +6,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import httpx
-from authlib.jose import JsonWebKey, JsonWebToken
 
 from ._internal.cache_expiry import is_fresh
 from ._internal.cache_keys import m2m_cache_key
+from ._internal.jws import import_jwk, verify_compact_jws
 from ._internal.obo_cache import OboCache
 from ._internal.token_vault_cache import TokenVaultCache
 from .cache import InMemoryCache
@@ -190,10 +190,9 @@ class ApiClient:
 
         self._cache_ttl = options.cache_ttl_seconds
 
-        self._jwt = JsonWebToken(["RS256"])
+        self._access_token_algorithms = ["RS256"]
 
         self._dpop_algorithms = ["ES256"]
-        self._dpop_jwt = JsonWebToken(self._dpop_algorithms)
 
     def is_dpop_required(self) -> bool:
         """Check if DPoP authentication is required."""
@@ -611,12 +610,11 @@ class ApiClient:
             raise VerifyAccessTokenError("No matching key found in JWKS")
 
         # Import public key and verify signature
-        public_key = JsonWebKey.import_key(matching_key_dict)
-
         if isinstance(access_token, str) and access_token.startswith("b'"):
             access_token = access_token[2:-1]
         try:
-            claims = self._jwt.decode(access_token, public_key)
+            public_key = import_jwk(matching_key_dict)
+            claims = verify_compact_jws(access_token, public_key, self._access_token_algorithms)
         except Exception as e:
             raise VerifyAccessTokenError(f"Signature verification failed: {str(e)}") from e
 
@@ -712,12 +710,12 @@ class ApiClient:
             raise InvalidDpopProofError("Only P-256 curve is supported")
 
         try:
-            public_key = JsonWebKey.import_key(jwk_dict)
+            public_key = import_jwk(jwk_dict)
         except Exception:
             raise InvalidDpopProofError("Missing or invalid jwk in header")
 
         try:
-            claims = self._dpop_jwt.decode(proof, public_key)
+            claims = verify_compact_jws(proof, public_key, self._dpop_algorithms)
         except Exception as e:
             raise InvalidDpopProofError(f"JWT signature verification failed: {e}")
 

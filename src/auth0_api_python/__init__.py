@@ -2,7 +2,7 @@
 auth0-api-python
 
 A lightweight Python SDK for verifying Auth0-issued access tokens
-in server-side APIs, using Authlib for OIDC discovery and JWKS fetching.
+in server-side APIs, using jwcrypto to verify signatures.
 """
 
 from .act import get_current_actor, get_delegation_chain

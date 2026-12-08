@@ -31,7 +31,7 @@ src/auth0_api_python/
   cache.py         # CacheAdapter ABC + InMemoryCache (LRU + TTL) for discovery/JWKS
   token_store.py   # AbstractTokenStore / IndexedTokenStore ABCs, TokenSet, TokenIndexMember, VerifiedToken (caches tokens the SDK mints)
   encryption.py    # JWE encrypt/decrypt used by AbstractTokenStore
-  _internal/       # Cache key builders, OBO / Token Vault cache classes, cache_expiry (EXPIRY_BUFFER_SECONDS). Private, not in __all__
+  _internal/       # Cache key builders, OBO / Token Vault cache classes, cache_expiry (EXPIRY_BUFFER_SECONDS), jws (JWK import and compact JWS signature verification on jwcrypto). Private, not in __all__
   utils.py         # normalize_domain, OIDC/JWKS fetch, unverified header/payload decode, htu normalization
   act.py           # get_current_actor / get_delegation_chain (RFC 8693 act claim)
   types.py         # TypedDicts: DomainsResolverContext, OnBehalfOfTokenResult, ClientCredentialsTokenResult, ActClaim. DomainsResolver callable alias
@@ -62,7 +62,7 @@ Before changing a flow (Bearer/DPoP verification, token exchange, MCD, caching),
 - Make surgical changes. Touch only what the request requires. Do not refactor or reformat adjacent code.
 - Follow existing style and naming. Add new public `ApiClient` methods after the existing public methods, above the `# ===== Private Methods =====` banner in `api_client.py`. Add new private helpers below it. Never reorder existing declarations.
 - Add unit tests for new functionality, marked `@pytest.mark.asyncio` when async, mocking HTTP with `pytest-httpx` (no real network calls).
-- Raise typed errors from `errors.py` (subclasses of `BaseAuthError` with `get_status_code()` / `get_error_code()`). Wrap third-party failures in a typed error with `raise ... from e`. Inside a catch-all, re-raise this SDK's own errors first (`except VerifyAccessTokenError: raise`, as `verify_access_token` does) so they are not double-wrapped. Never return `None` or a bare `dict` to signal failure, and in new code never leak raw `httpx`/`authlib` errors from public methods (see "Cold-cache discovery outage" in the next bullet for an existing exception).
+- Raise typed errors from `errors.py` (subclasses of `BaseAuthError` with `get_status_code()` / `get_error_code()`). Wrap third-party failures in a typed error with `raise ... from e`. Inside a catch-all, re-raise this SDK's own errors first (`except VerifyAccessTokenError: raise`, as `verify_access_token` does) so they are not double-wrapped. Never return `None` or a bare `dict` to signal failure, and in new code never leak raw `httpx`/`jwcrypto` errors from public methods (see "Cold-cache discovery outage" in the next bullet for an existing exception).
 - Follow these rules for requests to Auth0.
   - **Discovery and JWKS.** Route fetches through `ApiClient._discover` / `_fetch_jwks`, which call `fetch_oidc_metadata` / `fetch_jwks`, so both `custom_fetch` and caching apply. The default client sends `headers=self._telemetry_headers`, while `custom_fetch` is called with the URL only and receives none.
   - **Token endpoint calls.** Use `httpx.AsyncClient(timeout=httpx.Timeout(self.options.timeout))`, send `headers=self._telemetry_headers`, map `httpx.TimeoutException` to `ApiError` 504 and `httpx.HTTPError` to 502, and reject a negative `expires_in` with `ApiError("invalid_response", ..., 502)`.
@@ -77,7 +77,7 @@ Before changing a flow (Bearer/DPoP verification, token exchange, MCD, caching),
 
 - Any breaking change. Never make one on your own initiative. Stop and ask the maintainer before writing it. This includes a renamed or removed public method, a changed signature or default, a new required option, or a raised Python floor.
 - Changing an existing error's `get_error_code()` string, `ApiError.code`, or `get_status_code()`. Integrators branch on these and they surface in `WWW-Authenticate`, so treat them as public API. Adding a new error code is not breaking.
-- Adding or bumping dependencies (`pyproject.toml`, `poetry.lock`, `requirements.txt`). Include a license check, since `.snyk` waives `jwcrypto` (LGPL-3.0) by name. After approval, update `requirements.txt` in the same change for any package it lists. The SCA scan installs from it, not from Poetry, and it is a partial list (`authlib`, `httpx`, `ada-url`, `freezegun`, and the pytest packages, without `cryptography`, `jwcrypto`, `requests` or `ruff`).
+- Adding or bumping dependencies (`pyproject.toml`, `poetry.lock`, `requirements.txt`). Include a license check, since `.snyk` waives `jwcrypto` (LGPL-3.0) by name. After approval, update `requirements.txt` in the same change for any package it lists. The SCA scan installs from it, not from Poetry, and it is a partial list (`httpx`, `ada-url`, `freezegun`, and the pytest packages, without `cryptography`, `jwcrypto`, `requests` or `ruff`).
 - Modifying public API signatures or `ApiClientOptions` defaults (e.g. `dpop_enabled`, `dpop_required`, `organization_policy`, `scope_matching`, cache TTL/size, `timeout`).
 - Changing the `Auth0-Client` or `User-Agent` header names or contents, or the accepted `client_info` shape (`telemetry.py`). Wrapper SDKs pass `client_info` to name themselves in the header (`README.md` section 10).
 - Changes to token, DPoP, issuer, or domain validation logic, the allowed algorithm lists, `RESERVED_PARAMS`, or `normalize_domain`.
@@ -102,7 +102,7 @@ Before changing a flow (Bearer/DPoP verification, token exchange, MCD, caching),
 
 ## Security Considerations
 
-- **Algorithm pinning:** access tokens verify with `RS256` only (`self._jwt = JsonWebToken(["RS256"])`), DPoP proofs with `ES256` only. Never add `none`, `HS*`, or derive the algorithm from the token header.
+- **Algorithm pinning:** access tokens verify with `RS256` only (`self._access_token_algorithms`, enforced by `verify_compact_jws` in `_internal/jws.py`), DPoP proofs with `ES256` only. Never add `none`, `HS*`, or derive the algorithm from the token header.
 - **Never fetch from a token-derived host:** in MCD mode (`domains`), the unverified `iss` is normalized and must pass `_resolve_allowed_domains` before `_discover(issuer=...)` runs. In single-domain mode, discovery always targets the configured `domain`, and the token `iss` is matched against the discovery issuer afterwards. Never pass a token-derived issuer or URL to a fetch without the allowlist check. That turns token input into SSRF.
 - **Domain normalization:** `normalize_domain` rejects `http://`, credentials, paths, queries, and fragments. Route every new domain or issuer comparison through it. Do not copy the post-signature `iss` check, which compares the raw claim to the discovery issuer with `!=`, or the manual scheme and trailing slash stripping in `_discover`.
 - **MCD resolver input is untrusted:** `request_url`, `request_headers`, and `unverified_iss` in `DomainsResolverContext` are attacker-influenced. Resolver failures raise `DomainsResolverError`, never fall back to accepting the token (see `docs/MultipleCustomDomain.md` "Security Requirements").
