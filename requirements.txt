@@ -1,7 +1,9 @@
 # This file is maintained manually for SCA scanning (.github/workflows/sca_scan.yml)
 # Source of truth for dependencies: pyproject.toml + poetry.lock
 
+cryptography>=45.0.1
 httpx>=0.28.1
+jwcrypto>=1.5.7
 ada-url>=1.32.0
 pytest>=8.0
 pytest-cov>=4.0

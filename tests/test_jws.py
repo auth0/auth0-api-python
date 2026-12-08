@@ -1,3 +1,4 @@
+import base64
 import json
 
 import pytest
@@ -153,6 +154,51 @@ async def test_verify_compact_jws_rejects_json_serialized_jws():
 @pytest.mark.parametrize("token", ["", "a", "a.b", "a.b.c.d", "a.b.c.d.e", " a.b.c", "a.b.c\n", "a.b.c d"])
 def test_verify_compact_jws_rejects_token_that_is_not_three_segments(token):
     with pytest.raises(ValueError, match="Not a compact JWS"):
+        verify_compact_jws(token, import_jwk(PUBLIC_RSA_JWK), ["RS256"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("segment_index", [0, 1, 2])
+@pytest.mark.parametrize("mutate", ["padding", "standard_alphabet", "trailing_bits", "extra_char"])
+async def test_verify_compact_jws_rejects_non_canonical_segments_on_any_jwcrypto_version(segment_index, mutate):
+    """Rejected by this module itself, so the outcome does not depend on the installed jwcrypto."""
+    segments = (await _signed_token()).split(".")
+    segment = segments[segment_index]
+    if mutate == "padding":
+        segment += "=" * (-len(segment) % 4 or 2)
+    elif mutate == "standard_alphabet":
+        segment = segment.replace("-", "+").replace("_", "/") + "+"
+    elif mutate == "trailing_bits":
+        # Change the last character to another that decodes to the same bytes except for the unused low bits.
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        segment = segment[:-1] + alphabet[(alphabet.index(segment[-1]) + 1) % 64] if len(segment) % 4 in (2, 3) else segment + "A"
+    else:
+        segment += "\u00e9"
+    segments[segment_index] = segment
+
+    with pytest.raises(ValueError, match="Not a compact JWS"):
+        verify_compact_jws(".".join(segments), import_jwk(PUBLIC_RSA_JWK), ["RS256"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "crit_header",
+    [
+        {"crit": ["b64"], "b64": True},
+        {"crit": ["b64"], "b64": False},
+        {"crit": []},
+        {"crit": "b64"},
+        {"crit": ["x-unknown"], "x-unknown": 1},
+        {"crit": ["exp"], "exp": 1},
+    ],
+)
+async def test_verify_compact_jws_rejects_any_crit_header(crit_header):
+    """The crit header is rejected before the signature is looked at, so the stale signature here does not matter."""
+    _, payload, signature = (await _signed_token()).split(".")
+    header = json.dumps({"alg": "RS256", "kid": "TEST_KEY", **crit_header}, separators=(",", ":"))
+    token = f"{base64.urlsafe_b64encode(header.encode()).rstrip(b'=').decode()}.{payload}.{signature}"
+
+    with pytest.raises(ValueError, match="^invalid_jws$"):
         verify_compact_jws(token, import_jwk(PUBLIC_RSA_JWK), ["RS256"])
 
 

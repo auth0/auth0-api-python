@@ -1,7 +1,7 @@
 """Key import and compact JWS signature verification shared by access token and DPoP proof verification."""
 
+import base64
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -11,8 +11,18 @@ from jwcrypto.common import JWException
 # Longest compact serialization accepted, so an oversized token is rejected before any parsing.
 MAX_JWS_LENGTH = 256000
 
-# Three dot-separated segments of base64 characters (urlsafe, with the padding and standard characters left to the parser).
-_COMPACT_JWS = re.compile(r"[A-Za-z0-9_=+/-]*\.[A-Za-z0-9_=+/-]*\.[A-Za-z0-9_=+/-]*")
+_BASE64URL_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+
+def _is_canonical_base64url(segment: str) -> bool:
+    """True if segment is unpadded base64url that re-encodes to itself (no stray alphabet, padding or trailing bits)."""
+    if not _BASE64URL_ALPHABET.issuperset(segment):
+        return False
+    try:
+        decoded = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+    except ValueError:
+        return False
+    return base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii") == segment
 
 
 def import_jwk(key_data: Mapping[str, Any]) -> jwk.JWK:
@@ -45,7 +55,7 @@ def verify_compact_jws(token: str | bytes, key: jwk.JWK, algorithms: list[str]) 
         The payload, which must be a JSON object.
 
     Raises:
-        ValueError: If the token is too long or is not a valid compact JWS, has a missing or
+        ValueError: If the token is too long or is not a valid compact JWS, has a ``crit`` header, has a missing or
             unsupported ``alg``, has an invalid signature, or its payload is not a JSON object.
             The messages are fixed strings, so they never echo the token.
     """
@@ -55,17 +65,26 @@ def verify_compact_jws(token: str | bytes, key: jwk.JWK, algorithms: list[str]) 
     if len(token) > MAX_JWS_LENGTH:
         raise ValueError("Serialization is too long.")
 
-    # Also keeps a JSON-serialized JWS, which jwcrypto would otherwise accept, from being read as a compact one.
-    if not _COMPACT_JWS.fullmatch(token):
+    # Checked here rather than left to jwcrypto, whose handling of padding, the standard alphabet and
+    # non-canonical encodings differs between versions. Also keeps a JSON-serialized JWS, which jwcrypto
+    # would otherwise accept, from being read as a compact one.
+    segments = token.split(".")
+    if len(segments) != 3 or not all(_is_canonical_base64url(segment) for segment in segments):
         raise ValueError("Not a compact JWS")
 
     signed = jws.JWS()
     signed.allowed_algs = list(algorithms)
     try:
         signed.deserialize(token)
-        alg = signed.jose_header.get("alg")
+        header = signed.jose_header
     except Exception as e:
         raise ValueError("invalid_jws") from e
+
+    # Neither access tokens nor DPoP proofs use critical headers (RFC 7515 4.1.11), so none is honored.
+    if "crit" in header:
+        raise ValueError("invalid_jws")
+
+    alg = header.get("alg")
 
     if alg is None:
         raise ValueError("missing_algorithm")
