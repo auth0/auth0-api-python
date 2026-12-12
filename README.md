@@ -72,6 +72,8 @@ api_client = ApiClient(ApiClientOptions(
 - The `AUTH0_DOMAIN` can be obtained from the [Auth0 Dashboard](https://manage.auth0.com) once you've created an application.
 - The `AUTH0_AUDIENCE` is the identifier of the API. You can find this in the [APIs section of the Auth0 Dashboard](https://manage.auth0.com/#/apis/).
 
+Create the client once and reuse it, so the discovery and JWKS caches and the pooled HTTP connections are shared across requests. On shutdown you can call `await api_client.aclose()` to release the connections. See [Caching](docs/Caching.md#http-client).
+
 ### 3. Verify the Access Token
 
 Use the `verify_access_token` method to validate access tokens. The method automatically checks critical claims like `iss`, `aud`, `exp`, `nbf`.
@@ -99,6 +101,8 @@ In this example, the returned dictionary contains the decoded claims (like `sub`
 If the OIDC discovery document or the JWKS request cannot be reached (connection error, timeout, or an HTTP `5xx` or `429` response), the method raises `AuthServerUnavailableError`, a subclass of `VerifyAccessTokenError` with status `503` and error code `auth_server_unavailable`. Other fetch failures, such as a `404` or a malformed response, still raise `VerifyAccessTokenError`. `verify_request()` raises the same error and sets no `WWW-Authenticate` header, so clients retry later instead of requesting a new token.
 
 HTTP status codes are checked only for the default HTTP client. With `custom_fetch`, only a connection error or timeout raised by your function is reported as `AuthServerUnavailableError`.
+
+When the cache is empty or expired, concurrent verifications share one discovery or JWKS request. If it fails, they all receive the same error, and the next verification after the failure tries again. The default HTTP client applies the `timeout` option (default: 10 seconds) to these requests. See [Caching](docs/Caching.md#concurrent-cache-misses).
 
 This error comes from token verification only. Where verification is skipped, such as `get_client_credentials_token()` or an exchange with `verified=`, a failed discovery request raises the underlying `httpx` error.
 

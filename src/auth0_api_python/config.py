@@ -33,7 +33,9 @@ class ApiClientOptions:
                    and get_token_on_behalf_of.
         client_secret: Required for get_access_token_for_connection, get_token_by_exchange_profile,
                        and get_token_on_behalf_of.
-        timeout: HTTP timeout in seconds for token endpoint requests (default: 10.0).
+        timeout: HTTP timeout in seconds for token endpoint requests and for OIDC discovery and
+                 JWKS requests (default: 10.0). Not applied to discovery and JWKS requests
+                 made through custom_fetch.
         organization_policy: Whether the incoming token must carry an org_id claim.
                               "allow" (default) uses org_id when present but does not require it,
                               matching the pre-existing behavior of verify_access_token.

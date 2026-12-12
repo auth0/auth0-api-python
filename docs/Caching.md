@@ -75,6 +75,30 @@ When a custom adapter is provided, both the discovery cache and JWKS cache use t
 
 **Note:** Because both caches share one adapter, entries share the same LRU eviction pool. A JWKS entry could evict a discovery entry (or vice versa) under memory pressure. Set `cache_max_entries` accordingly — recommended: `number_of_issuers × 2`. With the default `InMemoryCache`, discovery and JWKS caches are separate and each gets its own `max_entries` budget.
 
+## Concurrent Cache Misses
+
+When an entry is missing or has expired, concurrent verifications for the same issuer share a single network fetch instead of each sending their own:
+
+- One request goes out per cache key (the issuer for discovery, the `jwks_uri` for JWKS). Callers that arrive while it is in flight wait for it and use its result. Different keys are fetched in parallel.
+- If the fetch fails, every waiting caller gets that same error. Failures are not cached, so the next verification after the failure starts a new fetch.
+- A caller that is cancelled (for example, a request that times out) stops waiting. The fetch continues for the other callers.
+- This also applies when you provide `custom_fetch`: it is called once for the callers waiting on the same key.
+- With `cache_ttl_seconds=0` nothing is kept after the fetch finishes, but callers that overlap in time still share one fetch.
+
+This coordination exists within one `ApiClient` instance only. Concurrent misses in separate processes or separate `ApiClient` instances are not coordinated, so each can send its own request. A shared `cache_adapter` is read before fetching, so it helps once one of them has stored the entry.
+
+## HTTP Client
+
+Discovery and JWKS requests made by the default HTTP client go through one pooled `httpx` client per `ApiClient`, so repeated refetches reuse the existing connection to your tenant instead of opening a new one. The client uses the `timeout` option (default: 10 seconds) and retries a failed connection up to 2 more times before giving up. Retries cover connection errors and connection timeouts only, never a request that reached the server. Each attempt can wait the full `timeout`, so a tenant that cannot be reached can take up to 3 x `timeout` to fail. It is created on first use and is not created when you provide `custom_fetch`.
+
+Create the `ApiClient` once and reuse it. To release pooled connections on shutdown, call `aclose()`:
+
+```python
+await api_client.aclose()
+```
+
+`aclose()` is optional and idempotent, and the client can still be used afterwards (a new HTTP client is created on the next fetch). If the same `ApiClient` is later used from a different `asyncio` event loop, for example with a separate `asyncio.run()` per call, it creates a new HTTP client for that loop. Call `aclose()` from the loop the client was used on. From another loop the client is dropped without being closed.
+
 ## Tuning Recommendations
 
 ### TTL

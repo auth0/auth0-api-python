@@ -2,8 +2,8 @@ import asyncio
 import logging
 import math
 import time
-from collections.abc import Mapping, Sequence
-from typing import Any, Optional, Union
+from collections.abc import Awaitable, Hashable, Mapping, Sequence
+from typing import Any, Callable, Optional, TypeVar, Union
 
 import httpx
 from authlib.jose import JsonWebKey, JsonWebToken
@@ -49,6 +49,12 @@ from .utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+# Extra attempts for a failed connection (connect error or connect timeout) on discovery and
+# JWKS requests. httpx retries only before a connection is established, never after a response.
+_CONNECT_RETRIES = 2
 
 # Token Exchange constants
 TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"  # noqa: S105
@@ -186,6 +192,66 @@ class ApiClient:
 
         self._dpop_algorithms = ["ES256"]
         self._dpop_jwt = JsonWebToken(self._dpop_algorithms)
+
+        self._http_client: Optional[httpx.AsyncClient] = None
+        self._http_client_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._inflight: dict[Hashable, asyncio.Future] = {}
+
+    async def aclose(self) -> None:
+        """
+        Close the HTTP client used for OIDC discovery and JWKS requests.
+
+        Optional: the client is created lazily and a later fetch creates a new one, so calling
+        this is safe at any time. Call it on shutdown to release pooled connections promptly.
+        Idempotent. Does nothing when custom_fetch is configured, since no client is created.
+
+        Call it from the event loop the client was used on. From a different loop the client is
+        dropped without being closed, because an httpx client cannot be closed from another loop.
+        """
+        client, loop = self._http_client, self._http_client_loop
+        self._http_client = None
+        self._http_client_loop = None
+        if client is not None and loop is asyncio.get_running_loop():
+            await client.aclose()
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        """
+        Return the pooled HTTP client for discovery and JWKS requests, creating it on first use.
+
+        An httpx client is bound to the event loop it first ran on, so a new client is created
+        if the running loop changed, for example when each call uses its own asyncio.run().
+        """
+        loop = asyncio.get_running_loop()
+        client = self._http_client
+        if client is None or client.is_closed or self._http_client_loop is not loop:
+            client = httpx.AsyncClient(
+                timeout=httpx.Timeout(self.options.timeout),
+                transport=httpx.AsyncHTTPTransport(retries=_CONNECT_RETRIES),
+            )
+            self._http_client = client
+            self._http_client_loop = loop
+        return client
+
+    async def _single_flight(self, key: Hashable, fetch: Callable[[], Awaitable[_T]]) -> _T:
+        """
+        Run fetch() once for all concurrent callers that pass the same key.
+
+        Callers that arrive while a fetch for the key is running await that fetch and get
+        its result or its exception. Nothing is retained after it finishes, so a failure is
+        not cached and the next caller starts a new fetch. A caller that is cancelled stops
+        waiting without cancelling the fetch the other callers share.
+        """
+        loop = asyncio.get_running_loop()
+        flight = self._inflight.get(key)
+        if flight is None or flight.get_loop() is not loop:
+            flight = loop.create_task(fetch())
+            self._inflight[key] = flight
+            flight.add_done_callback(lambda done: self._end_flight(key, done))
+        return await asyncio.shield(flight)
+
+    def _end_flight(self, key: Hashable, flight: asyncio.Future) -> None:
+        if self._inflight.get(key) is flight:
+            del self._inflight[key]
 
     def is_dpop_required(self) -> bool:
         """Check if DPoP authentication is required."""
@@ -1429,19 +1495,23 @@ class ApiClient:
         if cached:
             return cached
 
-        metadata, max_age = await fetch_oidc_metadata(
-            domain=domain,
-            custom_fetch=self.options.custom_fetch
-        )
+        async def load() -> dict[str, Any]:
+            metadata, max_age = await fetch_oidc_metadata(
+                domain=domain,
+                custom_fetch=self.options.custom_fetch,
+                client=None if self.options.custom_fetch else self._get_http_client()
+            )
 
-        effective_ttl = self._cache_ttl
-        if max_age is not None and self._cache_ttl is not None:
-            effective_ttl = min(max_age, self._cache_ttl)
-        elif max_age is not None:
-            effective_ttl = max_age
+            effective_ttl = self._cache_ttl
+            if max_age is not None and self._cache_ttl is not None:
+                effective_ttl = min(max_age, self._cache_ttl)
+            elif max_age is not None:
+                effective_ttl = max_age
 
-        self._discovery_cache.set(cache_key, metadata, ttl_seconds=effective_ttl)
-        return metadata
+            self._discovery_cache.set(cache_key, metadata, ttl_seconds=effective_ttl)
+            return metadata
+
+        return await self._single_flight(("discovery", cache_key), load)
 
     async def _fetch_jwks(self, jwks_uri: str) -> dict[str, Any]:
         """
@@ -1460,19 +1530,23 @@ class ApiClient:
         if cached:
             return cached
 
-        jwks_data, max_age = await fetch_jwks(
-            jwks_uri=jwks_uri,
-            custom_fetch=self.options.custom_fetch
-        )
+        async def load() -> dict[str, Any]:
+            jwks_data, max_age = await fetch_jwks(
+                jwks_uri=jwks_uri,
+                custom_fetch=self.options.custom_fetch,
+                client=None if self.options.custom_fetch else self._get_http_client()
+            )
 
-        effective_ttl = self._cache_ttl
-        if max_age is not None and self._cache_ttl is not None:
-            effective_ttl = min(max_age, self._cache_ttl)
-        elif max_age is not None:
-            effective_ttl = max_age
+            effective_ttl = self._cache_ttl
+            if max_age is not None and self._cache_ttl is not None:
+                effective_ttl = min(max_age, self._cache_ttl)
+            elif max_age is not None:
+                effective_ttl = max_age
 
-        self._jwks_cache.set(cache_key, jwks_data, ttl_seconds=effective_ttl)
-        return jwks_data
+            self._jwks_cache.set(cache_key, jwks_data, ttl_seconds=effective_ttl)
+            return jwks_data
+
+        return await self._single_flight(("jwks", cache_key), load)
 
     def _validate_claims_presence(
         self,
