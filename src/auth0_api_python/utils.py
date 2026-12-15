@@ -8,14 +8,14 @@ import base64
 import hashlib
 import json
 import re
-from collections.abc import Mapping
-from typing import Any, Callable, Optional, Union
+from collections.abc import Callable, Mapping
+from typing import Any
 
 import httpx
 from ada_url import URL
 
 
-def parse_cache_control_max_age(headers: Mapping[str, str]) -> Optional[int]:
+def parse_cache_control_max_age(headers: Mapping[str, str]) -> int | None:
     """
     Parse the max-age directive from a Cache-Control HTTP header.
 
@@ -104,8 +104,9 @@ def is_auth_server_outage(error: Exception) -> bool:
 
 async def _get_json(
     url: str,
-    client: Optional[httpx.AsyncClient] = None
-) -> tuple[Any, Optional[int]]:
+    headers: dict[str, str] | None = None,
+    client: httpx.AsyncClient | None = None
+) -> tuple[Any, int | None]:
     """
     GET a JSON document, using the given client or a one-off client when none is given.
 
@@ -114,8 +115,8 @@ async def _get_json(
     """
     if client is None:
         async with httpx.AsyncClient() as one_off_client:
-            return await _get_json(url, one_off_client)
-    resp = await client.get(url)
+            return await _get_json(url, headers, one_off_client)
+    resp = await client.get(url, headers=headers)
     resp.raise_for_status()
     max_age = parse_cache_control_max_age(resp.headers)
     return resp.json(), max_age
@@ -123,15 +124,17 @@ async def _get_json(
 
 async def fetch_oidc_metadata(
     domain: str,
-    custom_fetch: Optional[Callable[..., Any]] = None,
-    client: Optional[httpx.AsyncClient] = None
-) -> tuple[dict[str, Any], Optional[int]]:
+    custom_fetch: Callable[..., Any] | None = None,
+    headers: dict[str, str] | None = None,
+    client: httpx.AsyncClient | None = None
+) -> tuple[dict[str, Any], int | None]:
     """
     Asynchronously fetch the OIDC config from https://{domain}/.well-known/openid-configuration.
 
     Args:
         domain: The Auth0 domain.
         custom_fetch: Optional callable that replaces the HTTP request. Takes precedence over client.
+        headers: Headers for the default HTTP client. Not applied when custom_fetch is set.
         client: Optional httpx client to reuse. When omitted, a new client is created for this call.
 
     Returns:
@@ -147,20 +150,22 @@ async def fetch_oidc_metadata(
             return data, max_age
         return response, None
     else:
-        return await _get_json(url, client)
+        return await _get_json(url, headers, client)
 
 
 async def fetch_jwks(
     jwks_uri: str,
-    custom_fetch: Optional[Callable[..., Any]] = None,
-    client: Optional[httpx.AsyncClient] = None
-) -> tuple[dict[str, Any], Optional[int]]:
+    custom_fetch: Callable[..., Any] | None = None,
+    headers: dict[str, str] | None = None,
+    client: httpx.AsyncClient | None = None
+) -> tuple[dict[str, Any], int | None]:
     """
     Asynchronously fetch the JSON Web Key Set from jwks_uri.
 
     Args:
-        jwks_uri: The JWKS URI.
+        jwks_uri: The JWKS endpoint URL.
         custom_fetch: Optional callable that replaces the HTTP request. Takes precedence over client.
+        headers: Headers for the default HTTP client. Not applied when custom_fetch is set.
         client: Optional httpx client to reuse. When omitted, a new client is created for this call.
 
     Returns:
@@ -175,10 +180,10 @@ async def fetch_jwks(
             return data, max_age
         return response, None
     else:
-        return await _get_json(jwks_uri, client)
+        return await _get_json(jwks_uri, headers, client)
 
 
-def _decode_jwt_segment(token: Union[str, bytes], segment_index: int) -> dict:
+def _decode_jwt_segment(token: str | bytes, segment_index: int) -> dict:
     """
     Decode a specific segment from a JWT without verifying signature.
 
@@ -213,7 +218,7 @@ def _decode_jwt_segment(token: Union[str, bytes], segment_index: int) -> dict:
     return segment
 
 
-def get_unverified_header(token: Union[str, bytes]) -> dict:
+def get_unverified_header(token: str | bytes) -> dict:
     """
     Parse the JWT header without verifying signature.
 
@@ -229,7 +234,7 @@ def get_unverified_header(token: Union[str, bytes]) -> dict:
     return _decode_jwt_segment(token, 0)
 
 
-def get_unverified_payload(token: Union[str, bytes]) -> dict:
+def get_unverified_payload(token: str | bytes) -> dict:
     """
     Parse the JWT payload without verifying signature.
 
@@ -290,7 +295,7 @@ def normalize_url_for_htu(raw_url: str) -> str:
     except Exception as e:
         raise ValueError(f"Invalid URL format: {raw_url}") from e
 
-def sha256_base64url(input_str: Union[str, bytes]) -> str:
+def sha256_base64url(input_str: str | bytes) -> str:
     """
     Compute SHA-256 digest of the input string and return a
     Base64URL-encoded string *without* padding.
