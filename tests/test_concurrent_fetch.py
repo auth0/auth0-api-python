@@ -4,7 +4,7 @@ import http.server
 import json
 import threading
 import time
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 import pytest
@@ -176,10 +176,10 @@ async def test_single_flight_with_custom_cache_adapter():
         def __init__(self):
             self.data: dict[str, Any] = {}
 
-        def get(self, key: str) -> Optional[Any]:
+        def get(self, key: str) -> Any | None:
             return self.data.get(key)
 
-        def set(self, key: str, value: Any, ttl_seconds: Optional[int] = None) -> None:
+        def set(self, key: str, value: Any, ttl_seconds: int | None = None) -> None:
             self.data[key] = value
 
         def delete(self, key: str) -> None:
@@ -402,6 +402,23 @@ async def test_default_client_is_reused_across_fetches(httpx_mock: HTTPXMock):
 
     assert first is not None
     assert api_client._http_client is first
+
+
+@pytest.mark.asyncio
+async def test_default_client_sends_telemetry_headers_on_discovery_and_jwks(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(method="GET", url=JWKS_URL, json={"keys": []})
+    httpx_mock.add_response(method="GET", url=DISCOVERY_URL, json={"issuer": "x"})
+    api_client = make_client()
+
+    await api_client._fetch_jwks(JWKS_URL)
+    await api_client._discover()
+
+    requests = httpx_mock.get_requests()
+    assert len(requests) == 2
+    expected = api_client._telemetry_headers["Auth0-Client"]
+    assert expected
+    assert all(request.headers["Auth0-Client"] == expected for request in requests)
+    await api_client.aclose()
 
 
 @pytest.mark.asyncio
