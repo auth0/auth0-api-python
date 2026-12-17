@@ -218,71 +218,6 @@ class ApiClient:
         self._http_client_loop: asyncio.AbstractEventLoop | None = None
         self._inflight: dict[Hashable, asyncio.Future] = {}
 
-    async def aclose(self) -> None:
-        """
-        Close the HTTP client used for OIDC discovery and JWKS requests.
-
-        Optional: the client is created lazily and a later fetch creates a new one, so calling
-        this is safe at any time. Call it on shutdown to release pooled connections promptly.
-        Idempotent. Does nothing when custom_fetch is configured, since no client is created.
-
-        Call it from the event loop the client was used on. From a different loop the client is
-        dropped without being closed, because an httpx client cannot be closed from another loop.
-        It is released when garbage-collected and may emit a ResourceWarning in dev mode, so code
-        that calls asyncio.run() per request should keep one event loop or use custom_fetch.
-        """
-        client, loop = self._http_client, self._http_client_loop
-        self._http_client = None
-        self._http_client_loop = None
-        if client is not None and loop is asyncio.get_running_loop():
-            await client.aclose()
-
-    def _get_http_client(self) -> httpx.AsyncClient:
-        """
-        Return the pooled HTTP client for discovery and JWKS requests, creating it on first use.
-
-        An httpx client is bound to the event loop it first ran on, so a new client is created
-        if the running loop changed, for example when each call uses its own asyncio.run().
-        """
-        loop = asyncio.get_running_loop()
-        client = self._http_client
-        if client is None or client.is_closed or self._http_client_loop is not loop:
-            client = httpx.AsyncClient(timeout=httpx.Timeout(self.options.timeout))
-            self._http_client = client
-            self._http_client_loop = loop
-        return client
-
-    async def _single_flight(self, key: Hashable, fetch: Callable[[], Awaitable[_T]]) -> _T:
-        """
-        Run fetch() once for all concurrent callers that pass the same key.
-
-        Callers that arrive while a fetch for the key is running await that fetch and get
-        its result or its exception. Nothing is retained after it finishes, so a failure is
-        not cached and the next caller starts a new fetch. A caller that is cancelled stops
-        waiting without cancelling the fetch the other callers share.
-
-        The fetch runs as a task, which copies the context of the first caller. Any contextvars
-        it reads, including those read by a custom_fetch, belong to that caller for all waiters.
-
-        The fetch always has a deadline. Without one, a fetch that never ends would keep every
-        later caller for the key waiting on it. A custom_fetch gets options.timeout. The default
-        HTTP client gets a longer one, because httpx times each read and not the whole request.
-        """
-        loop = asyncio.get_running_loop()
-        flight = self._inflight.get(key)
-        if flight is None or flight.get_loop() is not loop:
-            deadline = self.options.timeout
-            if not self.options.custom_fetch:
-                deadline *= _DEFAULT_CLIENT_DEADLINE_FACTOR
-            flight = loop.create_task(asyncio.wait_for(fetch(), deadline))
-            self._inflight[key] = flight
-            flight.add_done_callback(lambda done: self._end_flight(key, done))
-        return await asyncio.shield(flight)
-
-    def _end_flight(self, key: Hashable, flight: asyncio.Future) -> None:
-        if self._inflight.get(key) is flight:
-            del self._inflight[key]
-
     def is_dpop_required(self) -> bool:
         """Check if DPoP authentication is required."""
         return getattr(self.options, "dpop_required", False)
@@ -1461,6 +1396,25 @@ class ApiClient:
 
         return cc_result
 
+    async def aclose(self) -> None:
+        """
+        Close the HTTP client used for OIDC discovery and JWKS requests.
+
+        Optional: the client is created lazily and a later fetch creates a new one, so calling
+        this is safe at any time. Call it on shutdown to release pooled connections promptly.
+        Idempotent. Does nothing when custom_fetch is configured, since no client is created.
+
+        Call it from the event loop the client was used on. From a different loop the client is
+        dropped without being closed, because an httpx client cannot be closed from another loop.
+        It is released when garbage-collected and may emit a ResourceWarning in dev mode, so code
+        that calls asyncio.run() per request should keep one event loop or use custom_fetch.
+        """
+        client, loop = self._http_client, self._http_client_loop
+        self._http_client = None
+        self._http_client_loop = None
+        if client is not None and loop is asyncio.get_running_loop():
+            await client.aclose()
+
     # ===== Private Methods =====
 
     def _apply_extra(
@@ -1504,6 +1458,52 @@ class ApiClient:
                 params[key] = [str(x) for x in v]
             else:
                 params[key] = str(v)
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        """
+        Return the pooled HTTP client for discovery and JWKS requests, creating it on first use.
+
+        An httpx client is bound to the event loop it first ran on, so a new client is created
+        if the running loop changed, for example when each call uses its own asyncio.run().
+        """
+        loop = asyncio.get_running_loop()
+        client = self._http_client
+        if client is None or client.is_closed or self._http_client_loop is not loop:
+            client = httpx.AsyncClient(timeout=httpx.Timeout(self.options.timeout))
+            self._http_client = client
+            self._http_client_loop = loop
+        return client
+
+    async def _single_flight(self, key: Hashable, fetch: Callable[[], Awaitable[_T]]) -> _T:
+        """
+        Run fetch() once for all concurrent callers that pass the same key.
+
+        Callers that arrive while a fetch for the key is running await that fetch and get
+        its result or its exception. Nothing is retained after it finishes, so a failure is
+        not cached and the next caller starts a new fetch. A caller that is cancelled stops
+        waiting without cancelling the fetch the other callers share.
+
+        The fetch runs as a task, which copies the context of the first caller. Any contextvars
+        it reads, including those read by a custom_fetch, belong to that caller for all waiters.
+
+        The fetch always has a deadline. Without one, a fetch that never ends would keep every
+        later caller for the key waiting on it. A custom_fetch gets options.timeout. The default
+        HTTP client gets a longer one, because httpx times each read and not the whole request.
+        """
+        loop = asyncio.get_running_loop()
+        flight = self._inflight.get(key)
+        if flight is None or flight.get_loop() is not loop:
+            deadline = self.options.timeout
+            if not self.options.custom_fetch:
+                deadline *= _DEFAULT_CLIENT_DEADLINE_FACTOR
+            flight = loop.create_task(asyncio.wait_for(fetch(), deadline))
+            self._inflight[key] = flight
+            flight.add_done_callback(lambda done: self._end_flight(key, done))
+        return await asyncio.shield(flight)
+
+    def _end_flight(self, key: Hashable, flight: asyncio.Future) -> None:
+        if self._inflight.get(key) is flight:
+            del self._inflight[key]
 
     async def _discover(self, issuer: str | None = None) -> dict[str, Any]:
         """
