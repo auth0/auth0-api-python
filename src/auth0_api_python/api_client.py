@@ -131,6 +131,16 @@ class ApiClient:
         if not isinstance(options.cache_max_entries, int) or options.cache_max_entries < 2:
             raise ConfigurationError("cache_max_entries must be an integer greater than 1")
 
+        # timeout bounds token, discovery and JWKS requests and a custom_fetch call, so a value
+        # that is not a positive, finite number would break verification or remove every deadline.
+        if (
+            isinstance(options.timeout, bool)
+            or not isinstance(options.timeout, (int, float))
+            or not math.isfinite(options.timeout)
+            or options.timeout <= 0
+        ):
+            raise ConfigurationError("timeout must be a positive, finite number of seconds")
+
         # Validate organization policy configuration
         if options.organization_policy not in ("required", "allow"):
             raise ConfigurationError(
