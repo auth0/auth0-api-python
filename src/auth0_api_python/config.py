@@ -37,7 +37,9 @@ class ApiClientOptions:
         timeout: HTTP timeout in seconds for token endpoint requests and for OIDC discovery and
                  JWKS requests (default: 10.0). For a discovery or JWKS fetch made through
                  custom_fetch it is the longest the call may run before it is cancelled and
-                 reported as a timeout.
+                 reported as a timeout. Callers waiting on the same call wait until then.
+                 None is not supported as a value. If it is passed anyway, no limit applies,
+                 and a custom_fetch that never finishes blocks later callers for its key.
         organization_policy: Whether the incoming token must carry an org_id claim.
                               "allow" (default) uses org_id when present but does not require it,
                               matching the pre-existing behavior of verify_access_token.
