@@ -160,7 +160,7 @@ async def main():
         audience="<AUTH0_AUDIENCE>",
         client_id="<AUTH0_CLIENT_ID>",
         client_secret="<AUTH0_CLIENT_SECRET>",
-        timeout=10.0  # Optional: HTTP timeout in seconds (default: 10.0)
+        timeout=10.0  # Optional: HTTP timeout in seconds, a positive finite number (default: 10.0)
     ))
 
     subject_token = "..."  # Token from your legacy system or external source
