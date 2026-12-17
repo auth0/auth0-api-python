@@ -246,11 +246,18 @@ class ApiClient:
 
         The fetch runs as a task, which copies the context of the first caller. Any contextvars
         it reads, including those read by a custom_fetch, belong to that caller for all waiters.
+
+        A fetch through custom_fetch gets a deadline of options.timeout. Without one, a hung
+        custom_fetch would keep every later caller for the key waiting on it. The default HTTP
+        client is already bounded by the httpx timeouts, so it gets no extra deadline.
         """
         loop = asyncio.get_running_loop()
         flight = self._inflight.get(key)
         if flight is None or flight.get_loop() is not loop:
-            flight = loop.create_task(fetch())
+            work = fetch()
+            if self.options.custom_fetch:
+                work = asyncio.wait_for(work, self.options.timeout)
+            flight = loop.create_task(work)
             self._inflight[key] = flight
             flight.add_done_callback(lambda done: self._end_flight(key, done))
         return await asyncio.shield(flight)

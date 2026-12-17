@@ -102,7 +102,7 @@ If the OIDC discovery document or the JWKS request cannot be reached (connection
 
 HTTP status codes are checked only for the default HTTP client. With `custom_fetch`, only a connection error or timeout raised by your function is reported as `AuthServerUnavailableError`.
 
-When the cache is empty or expired, concurrent verifications share one discovery or JWKS request. If it fails, they all receive the same error, and the next verification after the failure tries again. The default HTTP client applies the `timeout` option (default: 10 seconds) to these requests. See [Caching](docs/Caching.md#concurrent-cache-misses).
+When the cache is empty or expired, concurrent verifications share one discovery or JWKS request. If it fails, they all receive the same error, and the next verification after the failure tries again. The `timeout` option (default: 10 seconds) applies to these requests, and a `custom_fetch` call that runs longer is cancelled and reported as `AuthServerUnavailableError`. See [Caching](docs/Caching.md#concurrent-cache-misses).
 
 This error comes from token verification only. Where verification is skipped, such as `get_client_credentials_token()` or an exchange with `verified=`, a failed discovery request raises the underlying `httpx` error.
 

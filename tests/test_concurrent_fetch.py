@@ -15,7 +15,7 @@ from pytest_httpx import HTTPXMock
 from auth0_api_python import ApiClient, ApiClientOptions
 from auth0_api_python.cache import CacheAdapter
 from auth0_api_python.token_utils import PRIVATE_JWK, generate_token
-from auth0_api_python.utils import fetch_jwks, fetch_oidc_metadata
+from auth0_api_python.utils import fetch_jwks, fetch_oidc_metadata, is_auth_server_outage
 
 PUBLIC_RSA_JWK = {k: PRIVATE_JWK[k] for k in ["kty", "n", "e", "alg", "use", "kid"] if k in PRIVATE_JWK}
 HERD = 25
@@ -319,6 +319,47 @@ async def test_failure_with_default_client_is_shared_and_next_call_retries(httpx
     assert len(httpx_mock.get_requests(url=JWKS_URL)) == 1
 
     assert await api_client._fetch_jwks(JWKS_URL) == {"keys": []}
+
+
+@pytest.mark.asyncio
+async def test_hung_custom_fetch_is_released_after_timeout_and_the_next_caller_refetches():
+    calls: list[str] = []
+
+    async def custom_fetch(url: str) -> dict:
+        calls.append(url)
+        if len(calls) == 1:
+            await asyncio.sleep(3600)
+        return {"keys": [url]}
+
+    api_client = make_client(custom_fetch=custom_fetch, timeout=0.2)
+
+    started = time.monotonic()
+    results = await asyncio.wait_for(
+        asyncio.gather(*(api_client._fetch_jwks(JWKS_URL) for _ in range(5)), return_exceptions=True),
+        timeout=5,
+    )
+
+    assert time.monotonic() - started < 3
+    assert all(isinstance(r, asyncio.TimeoutError) for r in results)
+    assert len(calls) == 1
+    assert api_client._inflight == {}
+    assert await api_client._fetch_jwks(JWKS_URL) == {"keys": [JWKS_URL]}
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_custom_fetch_timeout_is_reported_as_an_auth_server_outage():
+    async def custom_fetch(url: str) -> dict:
+        await asyncio.sleep(3600)
+
+    api_client = make_client(custom_fetch=custom_fetch, timeout=0.2)
+
+    started = time.monotonic()
+    with pytest.raises(asyncio.TimeoutError) as caught:
+        await asyncio.wait_for(api_client._fetch_jwks(JWKS_URL), timeout=5)
+
+    assert time.monotonic() - started < 3
+    assert is_auth_server_outage(caught.value)
 
 
 # ===== Single-flight: cancellation and cleanup =====
