@@ -248,6 +248,9 @@ class ApiClient:
         its result or its exception. Nothing is retained after it finishes, so a failure is
         not cached and the next caller starts a new fetch. A caller that is cancelled stops
         waiting without cancelling the fetch the other callers share.
+
+        The fetch runs as a task, which copies the context of the first caller. Any contextvars
+        it reads, including those read by a custom_fetch, belong to that caller for all waiters.
         """
         loop = asyncio.get_running_loop()
         flight = self._inflight.get(key)

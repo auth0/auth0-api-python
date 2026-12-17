@@ -82,7 +82,7 @@ When an entry is missing or has expired, concurrent verifications for the same i
 - One request goes out per cache key (the issuer for discovery, the `jwks_uri` for JWKS). Callers that arrive while it is in flight wait for it and use its result. Different keys are fetched in parallel.
 - If the fetch fails, every waiting caller gets that same error. Failures are not cached, so the next verification after the failure starts a new fetch.
 - A caller that is cancelled (for example, a request that times out) stops waiting. The fetch continues for the other callers.
-- This also applies when you provide `custom_fetch`: it is called once for the callers waiting on the same key.
+- This also applies when you provide `custom_fetch`: it is called once for the callers waiting on the same key. It runs in the context of the first caller, so any `contextvars` it reads (such as a request id, tenant or tracing span) belong to that caller and not to the others waiting on the same fetch.
 - With `cache_ttl_seconds=0` nothing is kept after the fetch finishes, but callers that overlap in time still share one fetch.
 
 This coordination exists within one `ApiClient` instance only. Concurrent misses in separate processes or separate `ApiClient` instances are not coordinated, so each can send its own request. A shared `cache_adapter` is read before fetching, so it helps once one of them has stored the entry.
