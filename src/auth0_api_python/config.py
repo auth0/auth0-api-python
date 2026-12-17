@@ -37,7 +37,9 @@ class ApiClientOptions:
         timeout: HTTP timeout in seconds for token endpoint requests and for OIDC discovery and
                  JWKS requests (default: 10.0). For a discovery or JWKS fetch made through
                  custom_fetch it is the longest the call may run before it is cancelled and
-                 reported as a timeout. Callers waiting on the same call wait until then.
+                 reported as a timeout. The default HTTP client also gets an overall limit of
+                 three times this value, because httpx times each read and not the whole
+                 request. Callers waiting on the same call wait until then.
                  Must be a positive, finite number. ApiClient raises ConfigurationError for
                  None, a bool, zero, a negative number, NaN or infinity.
         organization_policy: Whether the incoming token must carry an org_id claim.

@@ -559,6 +559,61 @@ async def test_timeout_failure_is_shared_by_concurrent_callers(slow_local_server
     await api_client.aclose()
 
 
+@pytest.mark.asyncio
+async def test_slowly_trickling_response_is_cut_off_after_the_overall_deadline():
+    requests: list[float] = []
+
+    class TrickleHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            requests.append(time.monotonic())
+            slow = len(requests) == 1
+            body = b'{"keys": []}' + b" " * 200
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            for index in range(len(body)):
+                try:
+                    self.wfile.write(body[index:index + 1])
+                    self.wfile.flush()
+                except OSError:
+                    return
+                if slow:
+                    time.sleep(0.1)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TrickleHandler)
+    server.daemon_threads = True
+    server.handle_error = lambda *args: None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/jwks.json"
+    # Each read arrives within the 0.25 second httpx timeout, so only the overall deadline of
+    # 3 x timeout (0.75 seconds) can end the first response.
+    api_client = make_client(timeout=0.25)
+
+    try:
+        started = time.monotonic()
+        results = await asyncio.wait_for(
+            asyncio.gather(*(api_client._fetch_jwks(url) for _ in range(5)), return_exceptions=True),
+            timeout=5,
+        )
+
+        assert time.monotonic() - started < 3
+        assert all(isinstance(r, asyncio.TimeoutError) for r in results)
+        assert len(requests) == 1
+        assert api_client._inflight == {}
+        assert await api_client._fetch_jwks(url) == {"keys": []}
+        assert len(requests) == 2
+    finally:
+        server.shutdown()
+        server.server_close()
+        await api_client.aclose()
+
+
 def test_same_api_client_works_across_separate_event_loops(local_server):
     api_client = make_client()
 

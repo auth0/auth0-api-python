@@ -53,6 +53,13 @@ logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
+# httpx applies its timeout to each connect, write and read, not to a whole request. A response
+# that arrives one slow chunk at a time never trips it, so a shared discovery or JWKS fetch through
+# the default client also gets an overall deadline of this many times options.timeout. It is
+# above 1 so the typed httpx timeout errors win in normal failures and the deadline only releases
+# a response that trickles in.
+_DEFAULT_CLIENT_DEADLINE_FACTOR = 3
+
 # Token Exchange constants
 TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"  # noqa: S105
 OBO_ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"  # noqa: S105
@@ -257,17 +264,17 @@ class ApiClient:
         The fetch runs as a task, which copies the context of the first caller. Any contextvars
         it reads, including those read by a custom_fetch, belong to that caller for all waiters.
 
-        A fetch through custom_fetch gets a deadline of options.timeout. Without one, a hung
-        custom_fetch would keep every later caller for the key waiting on it. The default HTTP
-        client is already bounded by the httpx timeouts, so it gets no extra deadline.
+        The fetch always has a deadline. Without one, a fetch that never ends would keep every
+        later caller for the key waiting on it. A custom_fetch gets options.timeout. The default
+        HTTP client gets a longer one, because httpx times each read and not the whole request.
         """
         loop = asyncio.get_running_loop()
         flight = self._inflight.get(key)
         if flight is None or flight.get_loop() is not loop:
-            work = fetch()
-            if self.options.custom_fetch:
-                work = asyncio.wait_for(work, self.options.timeout)
-            flight = loop.create_task(work)
+            deadline = self.options.timeout
+            if not self.options.custom_fetch:
+                deadline *= _DEFAULT_CLIENT_DEADLINE_FACTOR
+            flight = loop.create_task(asyncio.wait_for(fetch(), deadline))
             self._inflight[key] = flight
             flight.add_done_callback(lambda done: self._end_flight(key, done))
         return await asyncio.shield(flight)
