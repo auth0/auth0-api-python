@@ -72,7 +72,7 @@ api_client = ApiClient(ApiClientOptions(
 - The `AUTH0_DOMAIN` can be obtained from the [Auth0 Dashboard](https://manage.auth0.com) once you've created an application.
 - The `AUTH0_AUDIENCE` is the identifier of the API. You can find this in the [APIs section of the Auth0 Dashboard](https://manage.auth0.com/#/apis/).
 
-Create the client once and reuse it, so the discovery and JWKS caches and the pooled HTTP connections are shared across requests. On shutdown you can call `await api_client.aclose()` to release the connections. See [Caching](docs/Caching.md#http-client).
+Create the client once and reuse it, so the discovery and JWKS caches and the HTTP client are shared across requests. Idle connections close after about 5 seconds, so a refetch minutes later usually opens a new one. On shutdown you can call `await api_client.aclose()` to release the connections. See [Caching](docs/Caching.md#http-client).
 
 ### 3. Verify the Access Token
 

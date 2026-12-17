@@ -325,7 +325,7 @@ async def validate_token(api_client: ApiClient, token: str):
 
 ### Reusing the Client and Closing It on Shutdown
 
-Create one `ApiClient` at startup and share it across requests. It keeps the discovery and JWKS caches and a pooled HTTP connection to your tenant. Call `aclose()` when the application stops.
+Create one `ApiClient` at startup and share it across requests. It keeps the discovery and JWKS caches and one HTTP client for your tenant. Call `aclose()` when the application stops.
 
 ```python
 from contextlib import asynccontextmanager

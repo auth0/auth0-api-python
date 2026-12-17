@@ -89,7 +89,7 @@ This coordination exists within one `ApiClient` instance only. Concurrent misses
 
 ## HTTP Client
 
-Discovery and JWKS requests made by the default HTTP client go through one pooled `httpx` client per `ApiClient`, so repeated refetches reuse the existing connection to your tenant instead of opening a new one. The client uses the `timeout` option (default: 10 seconds) and retries a failed connection up to 2 more times before giving up. Retries cover connection errors and connection timeouts only, never a request that reached the server. Each attempt can wait the full `timeout`, so a tenant that cannot be reached can take up to 3 x `timeout` to fail. It is created on first use and is not created when you provide `custom_fetch`.
+Discovery and JWKS requests made by the default HTTP client go through one `httpx` client per `ApiClient`, which is created once and reused. `httpx` closes idle connections after about 5 seconds, so a refetch minutes later usually opens a new connection. The main benefits are one request per burst of cache misses and a configurable timeout. The client uses the `timeout` option (default: 10 seconds) and retries a failed connection up to 2 more times before giving up. Retries cover connection errors and connection timeouts only, never a request that reached the server. Each attempt can wait the full `timeout`, so a tenant that cannot be reached can take up to 3 x `timeout` to fail. It is created on first use and is not created when you provide `custom_fetch`.
 
 Create the `ApiClient` once and reuse it. To release pooled connections on shutdown, call `aclose()`:
 
