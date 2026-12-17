@@ -489,6 +489,7 @@ async def test_cold_herd_makes_one_request_to_a_real_server(local_server):
 @pytest.mark.asyncio
 async def test_default_client_honors_proxy_environment_variables(monkeypatch):
     seen: list[str] = []
+    proxy_errors: list[OSError] = []
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
@@ -500,8 +501,8 @@ async def test_default_client_honors_proxy_environment_variables(monkeypatch):
             with connection:
                 seen.append(connection.recv(4096).decode("latin-1").split("\r\n")[0])
                 connection.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
-        except OSError:
-            pass
+        except OSError as error:
+            proxy_errors.append(error)
 
     thread = threading.Thread(target=fake_proxy, daemon=True)
     thread.start()
@@ -515,7 +516,7 @@ async def test_default_client_honors_proxy_environment_variables(monkeypatch):
 
     thread.join(timeout=5)
     listener.close()
-    assert seen
+    assert seen, f"the fake proxy received no request, errors: {proxy_errors}"
     assert seen[0].startswith("CONNECT tenant.example.invalid:443")
     await api_client.aclose()
 
