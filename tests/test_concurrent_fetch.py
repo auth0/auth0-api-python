@@ -2,6 +2,7 @@ import asyncio
 import gc
 import http.server
 import json
+import socket
 import threading
 import time
 from typing import Any
@@ -441,6 +442,40 @@ async def test_cold_herd_makes_one_request_to_a_real_server(local_server):
     await asyncio.gather(*(api_client._fetch_jwks(local_server.url) for _ in range(HERD)))
 
     assert local_server.requests == 1
+    await api_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_default_client_honors_proxy_environment_variables(monkeypatch):
+    seen: list[str] = []
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(5)
+
+    def fake_proxy():
+        try:
+            connection, _ = listener.accept()
+            with connection:
+                seen.append(connection.recv(4096).decode("latin-1").split("\r\n")[0])
+                connection.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+        except OSError:
+            pass
+
+    thread = threading.Thread(target=fake_proxy, daemon=True)
+    thread.start()
+    for name in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{listener.getsockname()[1]}")
+    api_client = make_client()
+
+    with pytest.raises(httpx.TransportError):
+        await api_client._fetch_jwks("https://tenant.example.invalid/jwks.json")
+
+    thread.join(timeout=5)
+    listener.close()
+    assert seen
+    assert seen[0].startswith("CONNECT tenant.example.invalid:443")
     await api_client.aclose()
 
 
