@@ -211,6 +211,8 @@ class ApiClient:
 
         Call it from the event loop the client was used on. From a different loop the client is
         dropped without being closed, because an httpx client cannot be closed from another loop.
+        It is released when garbage-collected and may emit a ResourceWarning in dev mode, so code
+        that calls asyncio.run() per request should keep one event loop or use custom_fetch.
         """
         client, loop = self._http_client, self._http_client_loop
         self._http_client = None

@@ -97,7 +97,7 @@ Create the `ApiClient` once and reuse it. To release pooled connections on shutd
 await api_client.aclose()
 ```
 
-`aclose()` is optional and idempotent, and the client can still be used afterwards (a new HTTP client is created on the next fetch). If the same `ApiClient` is later used from a different `asyncio` event loop, for example with a separate `asyncio.run()` per call, it creates a new HTTP client for that loop. Call `aclose()` from the loop the client was used on. From another loop the client is dropped without being closed.
+`aclose()` is optional and idempotent, and the client can still be used afterwards (a new HTTP client is created on the next fetch). If the same `ApiClient` is later used from a different `asyncio` event loop, for example with a separate `asyncio.run()` per call, it creates a new HTTP client for that loop. Call `aclose()` from the loop the client was used on. From another loop the client is dropped without being closed. It is then released when Python garbage-collects it, and running with `python -X dev` shows a `ResourceWarning` for each one. If your framework is synchronous and calls `asyncio.run()` for every request, keep one event loop for the life of the `ApiClient` or provide a `custom_fetch`.
 
 ## Tuning Recommendations
 
