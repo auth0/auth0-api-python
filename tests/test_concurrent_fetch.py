@@ -422,24 +422,6 @@ async def test_default_client_sends_telemetry_headers_on_discovery_and_jwks(http
 
 
 @pytest.mark.asyncio
-async def test_default_client_retries_failed_connections(monkeypatch):
-    captured = {}
-
-    class SpyTransport(httpx.AsyncHTTPTransport):
-        def __init__(self, *args, **kwargs):
-            captured.update(kwargs)
-            super().__init__(*args, **kwargs)
-
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", SpyTransport)
-    api_client = make_client()
-
-    api_client._get_http_client()
-
-    assert captured["retries"] == 2
-    await api_client.aclose()
-
-
-@pytest.mark.asyncio
 async def test_sequential_refetches_reuse_one_tcp_connection(local_server):
     api_client = make_client()
 

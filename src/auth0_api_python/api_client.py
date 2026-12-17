@@ -53,10 +53,6 @@ logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
-# Extra attempts for a failed connection (connect error or connect timeout) on discovery and
-# JWKS requests. httpx retries only before a connection is established, never after a response.
-_CONNECT_RETRIES = 2
-
 # Token Exchange constants
 TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"  # noqa: S105
 OBO_ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"  # noqa: S105
@@ -232,10 +228,7 @@ class ApiClient:
         loop = asyncio.get_running_loop()
         client = self._http_client
         if client is None or client.is_closed or self._http_client_loop is not loop:
-            client = httpx.AsyncClient(
-                timeout=httpx.Timeout(self.options.timeout),
-                transport=httpx.AsyncHTTPTransport(retries=_CONNECT_RETRIES),
-            )
+            client = httpx.AsyncClient(timeout=httpx.Timeout(self.options.timeout))
             self._http_client = client
             self._http_client_loop = loop
         return client
