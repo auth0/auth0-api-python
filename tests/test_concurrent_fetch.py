@@ -71,7 +71,7 @@ def local_server():
 
 @pytest.fixture
 def slow_local_server():
-    server = LocalJsonServer(delay=0.6)
+    server = LocalJsonServer(delay=1.0)
     yield server
     server.close()
 
@@ -536,7 +536,7 @@ async def test_client_timeout_follows_options_timeout():
 
 @pytest.mark.asyncio
 async def test_timeout_is_enforced_on_jwks_fetch(slow_local_server):
-    api_client = make_client(timeout=0.1)
+    api_client = make_client(timeout=0.25)
 
     with pytest.raises(httpx.ReadTimeout):
         await api_client._fetch_jwks(slow_local_server.url)
@@ -547,7 +547,7 @@ async def test_timeout_is_enforced_on_jwks_fetch(slow_local_server):
 
 @pytest.mark.asyncio
 async def test_timeout_failure_is_shared_by_concurrent_callers(slow_local_server):
-    api_client = make_client(timeout=0.1)
+    api_client = make_client(timeout=0.25)
 
     results = await asyncio.gather(
         *(api_client._fetch_jwks(slow_local_server.url) for _ in range(10)), return_exceptions=True
