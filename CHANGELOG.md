@@ -1,5 +1,15 @@
 # Change Log
 
+## [1.0.0b12](https://github.com/auth0/auth0-api-python/tree/1.0.0b12) (2026-12-18)
+[Full Changelog](https://github.com/auth0/auth0-api-python/compare/1.0.0b11...1.0.0b12)
+
+**Fixed**
+- fix(api-client): share one pooled HTTP client and single-flight JWKS/OIDC refetch [\#178](https://github.com/auth0/auth0-api-python/pull/178) ([rmad17](https://github.com/rmad17))
+
+**Security**
+- fix: bump authlib to ^1.9.1 and cryptography floor to >=45.0.1 [\#169](https://github.com/auth0/auth0-api-python/pull/169) ([rmad17](https://github.com/rmad17))
+- chore: raise the jwcrypto minimum to 1.6.3 [\#171](https://github.com/auth0/auth0-api-python/pull/171) ([frederikprijck](https://github.com/frederikprijck))
+
 ## [1.0.0b11](https://github.com/auth0/auth0-api-python/tree/1.0.0b11) (2026-11-11)
 [Full Changelog](https://github.com/auth0/auth0-api-python/compare/1.0.0b10...1.0.0b11)
 
