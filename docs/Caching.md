@@ -75,6 +75,30 @@ When a custom adapter is provided, both the discovery cache and JWKS cache use t
 
 **Note:** Because both caches share one adapter, entries share the same LRU eviction pool. A JWKS entry could evict a discovery entry (or vice versa) under memory pressure. Set `cache_max_entries` accordingly — recommended: `number_of_issuers × 2`. With the default `InMemoryCache`, discovery and JWKS caches are separate and each gets its own `max_entries` budget.
 
+## Concurrent Cache Misses
+
+When an entry is missing or has expired, concurrent verifications for the same issuer share a single network fetch instead of each sending their own:
+
+- One request goes out per cache key (the issuer for discovery, the `jwks_uri` for JWKS). Callers that arrive while it is in flight wait for it and use its result. Different keys are fetched in parallel.
+- If the fetch fails, every waiting caller gets that same error. Failures are not cached, so the next verification after the failure starts a new fetch.
+- A caller that is cancelled (for example, a request that times out) stops waiting. The fetch continues for the other callers.
+- This also applies when you provide `custom_fetch`: it is called once for the callers waiting on the same key. It runs in the context of the first caller, so any `contextvars` it reads (such as a request id, tenant or tracing span) belong to that caller and not to the others waiting on the same fetch. The call is cancelled if it runs longer than the `timeout` option (default: 10 seconds). Callers waiting on it then get a timeout, which is reported as `AuthServerUnavailableError`, and the next verification starts a new call. Until that deadline passes, other callers for the same key keep waiting on the same call. `timeout` must be a positive, finite number of seconds. `ApiClient` raises `ConfigurationError` for `None`, a bool, zero, a negative number, `NaN` or infinity, so a `custom_fetch` call always has a deadline.
+- With `cache_ttl_seconds=0` nothing is kept after the fetch finishes, but callers that overlap in time still share one fetch.
+
+This coordination exists within one `ApiClient` instance only. Concurrent misses in separate processes or separate `ApiClient` instances are not coordinated, so each can send its own request. A shared `cache_adapter` is read before fetching, so it helps once one of them has stored the entry.
+
+## HTTP Client
+
+Discovery and JWKS requests made by the default HTTP client go through one `httpx` client per `ApiClient`, which is created once and reused. `httpx` closes idle connections after about 5 seconds, so a refetch minutes later usually opens a new connection. The main benefits are one request per burst of cache misses and a configurable timeout. The client uses the `timeout` option (default: 10 seconds). These requests used the `httpx` default of 5 seconds before, so a tenant that cannot be reached can now take up to `timeout` to fail instead of about 5 seconds, and every caller waiting on the shared fetch waits that long. Lower `timeout` if you need a faster failure. `httpx` applies `timeout` to each connect and each read, not to the whole request, so a response that arrives one slow chunk at a time is cut off after 3 x `timeout` in total. It is created on first use and is not created when you provide `custom_fetch`.
+
+Create the `ApiClient` once and reuse it. To release pooled connections on shutdown, call `aclose()`:
+
+```python
+await api_client.aclose()
+```
+
+`aclose()` is optional and idempotent, and the client can still be used afterwards (a new HTTP client is created on the next fetch). If the same `ApiClient` is later used from a different `asyncio` event loop, for example with a separate `asyncio.run()` per call, it creates a new HTTP client for that loop. Call `aclose()` from the loop the client was used on. From another loop the client is dropped without being closed. It is then released when Python garbage-collects it, and running with `python -X dev` shows a `ResourceWarning` for each one. If your framework is synchronous and calls `asyncio.run()` for every request, keep one event loop for the life of the `ApiClient` or provide a `custom_fetch`.
+
 ## Tuning Recommendations
 
 ### TTL

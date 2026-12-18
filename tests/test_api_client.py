@@ -6355,6 +6355,31 @@ async def test_mcd_init_client_id_requires_domain():
     assert client._allowed_domains is not None
 
 
+@pytest.mark.parametrize(
+    "bad_timeout",
+    [None, True, False, 0, -1, -0.5, float("nan"), float("inf"), float("-inf"), "10"],
+    ids=["none", "true", "false", "zero", "negative", "negative-float", "nan", "inf", "-inf", "string"],
+)
+def test_timeout_must_be_a_positive_finite_number(bad_timeout):
+    """timeout bounds discovery, JWKS and custom_fetch calls, so an unusable value is rejected at init."""
+    with pytest.raises(ConfigurationError, match="timeout must be a positive, finite number of seconds"):
+        ApiClient(ApiClientOptions(
+            domain="tenant.auth0.com",
+            audience="my-audience",
+            timeout=bad_timeout
+        ))
+
+
+@pytest.mark.parametrize("good_timeout", [0.001, 1, 7.5, 30])
+def test_timeout_accepts_positive_finite_numbers(good_timeout):
+    client = ApiClient(ApiClientOptions(
+        domain="tenant.auth0.com",
+        audience="my-audience",
+        timeout=good_timeout
+    ))
+    assert client.options.timeout == good_timeout
+
+
 @pytest.mark.asyncio
 async def test_cache_config_validation():
     """Test that cache_max_entries and cache_ttl_seconds are validated at init."""

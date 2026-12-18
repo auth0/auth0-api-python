@@ -323,6 +323,31 @@ async def validate_token(api_client: ApiClient, token: str):
         return {"error": e.get_error_code()}, e.get_status_code()  # 401, token rejected
 ```
 
+### Reusing the Client and Closing It on Shutdown
+
+Create one `ApiClient` at startup and share it across requests. It keeps the discovery and JWKS caches and one HTTP client for your tenant. Call `aclose()` when the application stops.
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from auth0_api_python import ApiClient, ApiClientOptions
+
+api_client = ApiClient(ApiClientOptions(
+    domain="<AUTH0_DOMAIN>",
+    audience="<AUTH0_AUDIENCE>",
+    timeout=10.0,  # Optional: applies to token, discovery and JWKS requests (default: 10.0)
+))
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    await api_client.aclose()
+
+app = FastAPI(lifespan=lifespan)
+```
+
 
 ## DPoP Authentication 
 
